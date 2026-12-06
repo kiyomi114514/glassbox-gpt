@@ -1,3 +1,6 @@
 node_modules/
 tools/*.log
-
+tools/codex_*.txt
+demo/frames/
+.DS_Store
+Thumbs.db

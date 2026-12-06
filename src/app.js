@@ -1,5 +1,6 @@
 // GlassBox GPT — UI. Talks to the trainer worker and renders the live glass-box views.
 import { DATASETS, PRESETS } from './datasets.js';
+import { encodeBrain, decodeBrain } from './checkpoint.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -13,7 +14,8 @@ const I18N = {
   zh: {
     tagline: '一个真正的 Transformer，在你的浏览器里从零开始训练。没有任何黑箱。',
     data: '数据', model: '模型', threads: '线程', train: '训练', pause: '暂停', resetTitle: '重新初始化权重',
-    export: '下载大脑 (.gbx)', import: '加载大脑…', aboutBtn: '这是什么？',
+    export: '下载大脑 (.gbx)', import: '加载大脑…', demoShakespeare: '加载预训练：莎士比亚', demoAddition: '加载预训练：两位数加法', aboutBtn: '这是什么？',
+    promptAria: '文本续写提示词', probeAria: 'X 光探针文本（按回车或点击编辑）', loadingDemo: '正在加载预训练大脑…', loadFail: '加载失败：{e}',
     step: '步数', loss: '损失', val: '未见文本损失', ppl: '困惑度', speed: '词元 / 秒', seen: '已学词元', params: '参数量', dsinfo: '数据集',
     lossTitle: '学习曲线', lossHint: '训练批次上的交叉熵（青色）以及它从未见过的文本上的交叉熵（粉色）。虚线 = 瞎猜的水平。',
     dreamTitle: '它在做梦', dreamHint: '网络此刻自由生成的文本，每隔几秒刷新一次。',
@@ -25,7 +27,9 @@ const I18N = {
     accTitle: '它能算出从没见过的加法吗？', accHint: '在 60 道从未训练过的加法题上的完全正确率（贪心解码）。没有人告诉过它“+”是什么意思。',
     talkTitle: '和它对话', temp: '温度', continue: '续写',
     neuronTitle: '神经元图谱', neuronHint: '在 X 光文本上最活跃的 MLP 神经元。每一行高亮让某个神经元兴奋的字符。很多神经元会自发变成探测器：空格、行首、元音、数字、进位……',
-    footer: '纯 JavaScript · 手写反向传播（经梯度检验）· 零依赖 · 在你的 CPU 上离线运行',
+    footer: '手写反向传播（经梯度检验）· 零依赖 · 使用本机 CPU 或 GPU 训练',
+    engine: '算力', auto: '自动', checking: '检测中', pureJS: '纯 JS', unavailable: '不支持',
+    fallback: '已切换至 {backend}（{reason}）',
     customTitle: '用你自己的文本训练', cancel: '取消', useText: '使用这段文本',
     layer: '第 {n} 层', embedRow: '嵌入层', afterBlock: '第 {n} 块后', allHeads: '全部', editHint: '✎ 点击编辑',
     reinit: '已重新初始化：{p} 个参数', ready: '准备就绪', imported: '已加载大脑（第 {s} 步）', saved: '大脑已下载',
@@ -34,11 +38,15 @@ const I18N = {
   },
 };
 const EN = {
+  auto: 'Auto', checking: 'Checking', pureJS: 'Pure JS', unavailable: 'Unavailable',
+  fallback: 'Switched to {backend} ({reason})',
   layer: 'Layer {n}', embedRow: 'embedding', afterBlock: 'after block {n}', allHeads: 'all', editHint: '✎ click to edit',
   reinit: 'Re-initialised: {p} parameters', ready: 'Ready', imported: 'Brain loaded (step {s})', saved: 'Brain downloaded',
   tooShort: 'Text too short (need at least 2,000 characters)', expects: 'expects', heads: 'heads', dsDesc: '{c} chars · vocab {v}',
   scanning: 'auto-scanning · hover to pin', query: 'query', training: 'training', paused: 'paused', pause: 'Pause', train: 'Train',
   vowels: 'vowels', consonants: 'consonants', capitals: 'capitals', digits: 'digits', punct: 'punctuation', space: 'whitespace', other: 'other', cjk: 'hanzi',
+  demoShakespeare: 'Load pre-trained Shakespeare', demoAddition: 'Load pre-trained Addition',
+  promptAria: 'Text completion prompt', probeAria: 'X-ray probe text (press Enter or click to edit)', loadingDemo: 'Loading pre-trained brain…', loadFail: 'Failed to load: {e}',
 };
 let lang = localStorage.getItem('gbx-lang') || (navigator.language || '').toLowerCase().startsWith('zh') ? (localStorage.getItem('gbx-lang') || 'zh') : 'en';
 const enDefaults = {};
@@ -60,6 +68,8 @@ function applyLang() {
     n.title = t(k);
   });
   $('#lang').textContent = lang === 'zh' ? 'EN' : '中';
+  $('#prompt')?.setAttribute('aria-label', t('promptAria'));
+  $('#probe')?.setAttribute('aria-label', t('probeAria'));
   fillSelects();
   updateTrainBtn();
   aboutHTML();
@@ -71,12 +81,14 @@ function applyLang() {
 // ------------------------------------------------------------------ state
 const S = {
   worker: null, vocab: [], cfg: null, numParams: 0, running: false, snap: null,
+  engine: 'auto', capabilities: null, backend: null, backendWarningUntil: 0,
   loss: [], ema: null, emaHist: [], val: [], acc: [], dsKey: 'shakespeare', preset: 'tiny', customText: '',
   selHead: null, hoverPos: null, scanPos: 0, lastScan: 0, xrayPos: null,
   emb: null, embCur: null, embScale: 1, neuronLayer: 0, neuronRank: null, neuronRankAt: 0, neuronsOn: false,
-  dsInfo: '', completionId: 0, stepsAtInit: 0, step: 0,
+  dsInfo: '', completionId: 0, stepsAtInit: 0, step: 0, runId: 0,
+  embVisible: true, attVisible: true, reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
 };
-const dirty = { loss: true, acc: true, att: true, all: true };
+const dirty = { loss: true, acc: true, att: true, emb: true, all: true };
 const HEAD_COLORS = ['#75e6ff', '#ff7ad9', '#b6ff6e', '#ffd36e', '#9b8cff', '#6effc8', '#ff9f6e', '#7aa2ff'];
 
 function toast(msg) {
@@ -85,7 +97,25 @@ function toast(msg) {
 }
 
 // ------------------------------------------------------------------ controls
+function renderEngines() {
+  const list = $('#engine'), caps = S.capabilities;
+  const gpu = caps?.webgpu;
+  const labels = { 'webgpu': 'WebGPU', 'wasm-simd': 'WASM SIMD', 'cpu-js': t('pureJS') };
+  const gpuDetail = gpu?.available ? gpu.name : (gpu?.reason || t('checking'));
+  list.replaceChildren(new Option(t('auto'), 'auto'),
+    new Option('WebGPU · ' + gpuDetail, 'webgpu'),
+    new Option('CPU · WASM SIMD' + (caps && !caps.wasmSimd ? ' · ' + t('unavailable') : ''), 'wasm-simd'),
+    new Option('CPU · ' + t('pureJS'), 'cpu-js'));
+  list.options[1].disabled = !gpu?.available;
+  list.options[2].disabled = !caps?.wasmSimd;
+  list.value = S.engine;
+  const badge = $('#s-backend');
+  badge.textContent = labels[S.backend] || '–';
+  badge.dataset.engine = S.backend || '';
+  $('#threads').disabled = S.backend === 'webgpu';
+}
 function fillSelects() {
+  renderEngines();
   const ds = $('#dataset'), cur = S.dsKey;
   ds.innerHTML = '';
   for (const [k, d] of Object.entries(DATASETS)) ds.append(new Option(lang === 'zh' ? d.labelZh : d.label, k));
@@ -107,27 +137,42 @@ function updateTrainBtn() {
 }
 function setLR(v) { $('#lr').value = Math.log10(v); $('#lrv').textContent = v.toExponential(1).replace('e-', 'e‑'); }
 
-async function initRun(keepRunning = true) {
-  const dsDef = DATASETS[S.dsKey];
-  let dataset;
-  try { dataset = await dsDef.load(S.customText); } catch (e) { toast('Failed to load dataset: ' + e.message); return; }
-  const preset = PRESETS[S.preset];
-  const hp = { ...preset.hp, lr: Math.pow(10, +$('#lr').value) };
+function clearCharts() {
   S.loss = []; S.ema = null; S.emaHist = []; S.val = []; S.acc = []; S.snap = null; S.emb = null; S.embCur = null; S.neuronRank = null;
   $('#timeline').innerHTML = ''; $('#dream').textContent = ''; $('#talkOut').textContent = ''; $('#accEx').innerHTML = '';
+  $('#s-loss').textContent = '–'; $('#s-val').textContent = '–'; $('#s-ppl').textContent = '–'; $('#s-tps').textContent = '–'; $('#s-tok').textContent = '0';
+  $('#accNow').textContent = '';
+  dirty.all = true;
+}
+
+async function initRun(keepRunning = true) {
+  const reqId = ++S.runId;
+  const dsDef = DATASETS[S.dsKey];
+  let dataset;
+  try { dataset = await dsDef.load(S.customText); } catch (e) { if (reqId === S.runId) toast(t('loadFail', { e: e.message })); return false; }
+  if (reqId !== S.runId) return false;
+  const preset = PRESETS[S.preset];
+  const hp = { ...preset.hp, lr: Math.pow(10, +$('#lr').value) };
+  clearCharts();
   $('#accCard').classList.toggle('hidden', !dataset.evalSet);
   if (!$('#prompt').value || $('#prompt').dataset.auto === '1') { $('#prompt').value = defaultPrompt(S.dsKey); $('#prompt').dataset.auto = '1'; }
   const chars = dataset.text.length;
   S.dsInfo = { chars };
-  S.worker.postMessage({ type: 'init', dataset, cfg: preset.cfg, hp, threads: +$('#threads').value, seed: (Math.random() * 1e9) | 0 });
+  S.worker.postMessage({ type: 'init', runId: reqId, dataset, cfg: preset.cfg, hp, engine: S.engine, threads: +$('#threads').value, seed: (Math.random() * 1e9) | 0 });
   S.worker.postMessage({ type: 'neurons', on: S.neuronsOn });
-  if (keepRunning) { S.running = true; S.worker.postMessage({ type: 'start' }); }
+  S.running = !!keepRunning;
+  if (keepRunning) S.worker.postMessage({ type: 'start' });
   updateTrainBtn();
   dirty.all = true;
+  return true;
 }
 function defaultPrompt(k) { return { shakespeare: 'JULIET:\nO Romeo, ', tang: '白日', addition: '\n45+38=', custom: '' }[k] ?? ''; }
 
 function bindControls() {
+  $('#engine').onchange = (e) => {
+    S.engine = e.target.value;
+    S.worker.postMessage({ type: 'engine', engine: S.engine });
+  };
   $('#dataset').onchange = (e) => {
     const v = e.target.value;
     if (v === 'custom') { $('#customDlg').showModal(); $('#customText').focus(); return; }
@@ -152,9 +197,11 @@ function bindControls() {
   $('#more').onclick = (e) => { e.stopPropagation(); $('#menu').classList.toggle('hidden'); };
   document.addEventListener('click', (e) => { if (!$('#menu').contains(e.target)) $('#menu').classList.add('hidden'); });
   $('#lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; localStorage.setItem('gbx-lang', lang); applyLang(); };
-  $('#export').onclick = () => S.worker.postMessage({ type: 'export' });
-  $('#import').onchange = (e) => { const f = e.target.files[0]; if (f) importBrain(f); e.target.value = ''; };
-  $('#about').onclick = () => $('#aboutDlg').showModal();
+  $('#export').onclick = () => { $('#menu').classList.add('hidden'); S.worker.postMessage({ type: 'export' }); };
+  $('#import').onchange = (e) => { $('#menu').classList.add('hidden'); const f = e.target.files[0]; if (f) importBrain(f); e.target.value = ''; };
+  $('#load-shakespeare')?.addEventListener('click', () => { $('#menu').classList.add('hidden'); loadPretrained('pretrained/shakespeare-tiny.gbx'); });
+  $('#load-addition')?.addEventListener('click', () => { $('#menu').classList.add('hidden'); loadPretrained('pretrained/addition-tiny.gbx'); });
+  $('#about').onclick = () => { $('#menu').classList.add('hidden'); $('#aboutDlg').showModal(); };
   $('#temp').oninput = (e) => { $('#tempv').textContent = (+e.target.value).toFixed(2); };
   $('#prompt').oninput = () => { $('#prompt').dataset.auto = '0'; };
   const go = () => {
@@ -165,11 +212,11 @@ function bindControls() {
   };
   $('#go').onclick = go;
   $('#prompt').onkeydown = (e) => { if (e.key === 'Enter') go(); };
-  // probe editing: click the coloured view to swap in a textarea
+  // probe editing: click or press Enter/Space to swap in a textarea
   const probe = $('#probe');
   probe.removeAttribute('contenteditable');
   probe.title = '';
-  probe.addEventListener('click', () => {
+  const openProbeEditor = () => {
     if (probe.querySelector('textarea')) return;
     const ta = el('textarea', 'probe-edit');
     ta.value = S.snap ? S.snap.probeText : '';
@@ -179,54 +226,84 @@ function bindControls() {
     const commit = () => { const v = ta.value; S.worker.postMessage({ type: 'probe', text: v.length >= 2 ? v : (S.snap ? S.snap.probeText : v) }); probe.innerHTML = ''; renderProbe(); };
     ta.addEventListener('blur', commit);
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) ta.blur(); if (e.key === 'Escape') ta.blur(); });
+  };
+  probe.addEventListener('click', openProbeEditor);
+  probe.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target === probe) { e.preventDefault(); openProbeEditor(); }
   });
   window.addEventListener('resize', () => { dirty.all = true; });
-  // neurons only computed while the card is on screen
+  window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', (e) => { S.reducedMotion = e.matches; dirty.all = true; });
+  // observe visibility for expensive panels
   new IntersectionObserver((ents) => {
     const on = ents[0].isIntersecting;
     if (on !== S.neuronsOn) { S.neuronsOn = on; S.worker && S.worker.postMessage({ type: 'neurons', on }); }
   }).observe($('.c-neuron'));
+  new IntersectionObserver((ents) => { S.embVisible = ents[0].isIntersecting; if (S.embVisible) dirty.emb = true; }).observe($('#embChart'));
+  new IntersectionObserver((ents) => { S.attVisible = ents[0].isIntersecting; if (S.attVisible) dirty.att = true; }).observe($('#attArcs'));
 }
 
 // ------------------------------------------------------------------ checkpoint files (.gbx)
 function exportBrain(m) {
-  const header = new TextEncoder().encode(JSON.stringify({ format: 'glassbox-gpt/1', cfg: m.cfg, step: m.step, vocab: m.vocab, dataset: m.dataset }));
-  const pad = (4 - ((8 + header.length) % 4)) % 4;
-  const buf = new ArrayBuffer(8 + header.length + pad + m.params.byteLength);
-  const dv = new DataView(buf);
-  dv.setUint32(0, 0x31584247, true); dv.setUint32(4, header.length, true);
-  new Uint8Array(buf, 8, header.length).set(header);
-  new Float32Array(buf, 8 + header.length + pad).set(m.params);
+  const buf = encodeBrain({ cfg: m.cfg, step: m.step, vocab: m.vocab, dataset: m.dataset, params: m.params });
   const a = el('a'); a.href = URL.createObjectURL(new Blob([buf])); a.download = `glassbox-${m.dataset}-step${m.step}.gbx`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   toast(t('saved'));
 }
-async function importBrain(file) {
-  const buf = await file.arrayBuffer();
-  const dv = new DataView(buf);
-  if (dv.getUint32(0, true) !== 0x31584247) { toast('Not a .gbx file'); return; }
-  const hl = dv.getUint32(4, true);
-  const h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hl)));
-  const pad = (4 - ((8 + hl) % 4)) % 4;
-  const params = new Float32Array(buf.slice(8 + hl + pad));
+async function importBrainBuffer(buf) {
+  let h;
+  try { h = decodeBrain(buf); } catch (e) { toast(t('loadFail', { e: e.message })); return; }
+  const params = Float32Array.from(h.params);
+  let switched = false;
   if (h.dataset && h.dataset !== S.dsKey && DATASETS[h.dataset] && h.dataset !== 'custom') {
-    S.dsKey = h.dataset; fillSelects(); await initRun(false);
+    S.dsKey = h.dataset; switched = true;
+  }
+  const matchPreset = Object.entries(PRESETS).find(([, p]) => p.cfg.L === h.cfg.L && p.cfg.C === h.cfg.C && p.cfg.NH === h.cfg.NH && p.cfg.T === h.cfg.T);
+  if (matchPreset && matchPreset[0] !== S.preset) { S.preset = matchPreset[0]; setLR(matchPreset[1].hp.lr); switched = true; }
+  if (switched) {
+    fillSelects();
+    const ok = await initRun(false);
+    if (!ok) return;
+  } else {
+    clearCharts();
   }
   S.running = false; updateTrainBtn();
-  S.worker.postMessage({ type: 'import', cfg: h.cfg, vocab: h.vocab, step: h.step, params }, [params.buffer]);
+  S.worker.postMessage({ type: 'import', runId: S.runId, cfg: h.cfg, vocab: h.vocab, step: h.step, params }, [params.buffer]);
+}
+async function importBrain(file) {
+  try { await importBrainBuffer(await file.arrayBuffer()); } catch (e) { toast(t('loadFail', { e: e.message })); }
+}
+async function loadPretrained(url) {
+  toast(t('loadingDemo'));
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    await importBrainBuffer(await r.arrayBuffer());
+  } catch (e) { toast(t('loadFail', { e: e.message })); }
 }
 
 // ------------------------------------------------------------------ worker messages
 function onMessage(e) {
   const m = e.data;
+  if (m.runId != null && m.runId !== S.runId && m.type !== 'export' && m.type !== 'threads') return;
   switch (m.type) {
+    case 'capabilities': S.capabilities = m; renderEngines(); break;
+    case 'backend':
+      S.backend = m.backend;
+      renderEngines();
+      if (m.warning) {
+        S.backendWarningUntil = performance.now() + 2400;
+        toast(t('fallback', { backend: $('#s-backend').textContent, reason: m.warning }));
+      }
+      break;
     case 'ready':
-      S.vocab = m.vocab; S.cfg = m.cfg; S.numParams = m.numParams; S.step = 0;
+      S.vocab = m.vocab; S.cfg = m.cfg; S.numParams = m.numParams; S.step = m.step ?? 0;
+      $('#s-step').textContent = S.step.toLocaleString();
       $('#s-params').textContent = fmt(m.numParams);
       $('#s-ds').textContent = t('dsDesc', { c: fmt(S.dsInfo.chars || m.trainTokens), v: m.vocab.length });
       S.neuronLayer = Math.min(S.neuronLayer, m.cfg.L - 1);
       buildAttGrid(); buildNeuronTabs(); renderLegend();
-      toast(m.imported ? t('imported', { s: m.cfg && S.step }) : t('reinit', { p: m.numParams.toLocaleString() }));
+      if (performance.now() >= S.backendWarningUntil)
+        toast(m.imported ? t('imported', { s: S.step.toLocaleString() }) : t('reinit', { p: m.numParams.toLocaleString() }));
       break;
     case 'stats': {
       S.step = m.step;
@@ -280,7 +357,7 @@ function onSnapshot(m) {
   S.snap = m;
   S.emb = m.emb;
   if (!S.embCur || S.embCur.length !== m.emb.length) S.embCur = Float32Array.from(m.emb);
-  dirty.att = true;
+  dirty.att = true; dirty.emb = true;
   updateAttThumbs();
   if (!$('#probe').querySelector('textarea')) renderProbe();
   renderXray();
@@ -379,9 +456,16 @@ function drawEmb() {
   if (!S.emb || !S.embCur) return;
   const V = S.vocab.length;
   // ease current positions toward the latest PCA projection
-  let maxAbs = 1e-6;
-  for (let i = 0; i < S.emb.length; i++) { S.embCur[i] += (S.emb[i] - S.embCur[i]) * 0.12; maxAbs = Math.max(maxAbs, Math.abs(S.embCur[i])); }
-  S.embScale += (maxAbs - S.embScale) * 0.1;
+  let maxAbs = 1e-6, moved = 0;
+  const alpha = S.reducedMotion ? 1 : 0.12;
+  for (let i = 0; i < S.emb.length; i++) {
+    const d = S.emb[i] - S.embCur[i];
+    if (Math.abs(d) > 1e-4) moved++;
+    S.embCur[i] += d * alpha;
+    maxAbs = Math.max(maxAbs, Math.abs(S.embCur[i]));
+  }
+  S.embScale += (maxAbs - S.embScale) * (S.reducedMotion ? 1 : 0.1);
+  if (moved > 0 && !S.reducedMotion) dirty.emb = true;
   const sx = (w / 2 - 18) / S.embScale, sy = (h / 2 - 14) / S.embScale;
   const many = V > 200;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -450,7 +534,9 @@ function drawAtt(now) {
   const base = h - 34;
   let q = S.hoverPos != null ? S.hoverPos : (S.xrayPos != null ? S.xrayPos : null);
   if (q == null) {
-    if (now - S.lastScan > 420) { S.scanPos = S.scanPos + 1 >= T ? Math.max(start, 1) : Math.max(S.scanPos + 1, start); S.lastScan = now; }
+    if (!S.reducedMotion && S.running && now - S.lastScan > 420) {
+      S.scanPos = S.scanPos + 1 >= T ? Math.max(start, 1) : Math.max(S.scanPos + 1, start); S.lastScan = now;
+    }
     q = S.scanPos;
   }
   q = clamp(q, start, T - 1);
@@ -505,7 +591,8 @@ function attHover(e) {
   const cv = $('#attArcs'), r = cv.getBoundingClientRect();
   const { cw, start, x0 } = attLayout(cv.clientWidth);
   const t = Math.floor((e.clientX - r.left - x0) / cw) + start;
-  S.hoverPos = t >= start && t < S.snap.T ? t : null;
+  const next = t >= start && t < S.snap.T ? t : null;
+  if (next !== S.hoverPos) { S.hoverPos = next; dirty.att = true; }
 }
 
 // ------------------------------------------------------------------ X-ray probe
@@ -513,14 +600,14 @@ function renderProbe() {
   const m = S.snap; if (!m) return;
   const box = $('#probe'); if (box.querySelector('textarea')) return;
   const { L } = S.cfg, T = m.T;
-  const logV = Math.log(S.vocab.length);
+  const logV = S.vocab.length > 1 ? Math.log(S.vocab.length) : 0;
   let html = '';
-  for (let t = 0; t < T; t++) {
-    const c = S.vocab[m.probeIds[t]];
+  for (let ti = 0; ti < T; ti++) {
+    const c = S.vocab[m.probeIds[ti]];
     let s = 0;
-    if (t > 0) { const p = m.tgtP[(L + 1) * T + t - 1]; s = clamp(-Math.log(Math.max(p, 1e-9)) / Math.min(logV, 6), 0, 1); }
-    const cls = 'pc' + (c === '\n' ? ' nl' : '') + (S.xrayPos === t ? ' sel' : '');
-    html += `<span class="${cls}" data-t="${t}" style="--s:${s.toFixed(3)}">${c === '\n' ? '↵' : esc(c)}</span>` + (c === '\n' ? '<br>' : '');
+    if (ti > 0 && logV > 0) { const p = m.tgtP[(L + 1) * T + ti - 1]; s = clamp(-Math.log(Math.max(p, 1e-9)) / Math.min(logV, 6), 0, 1); }
+    const cls = 'pc' + (c === '\n' ? ' nl' : '') + (S.xrayPos === ti ? ' sel' : '');
+    html += `<span class="${cls}" data-t="${ti}" style="--s:${s.toFixed(3)}">${c === '\n' ? '↵' : esc(c)}</span>` + (c === '\n' ? '<br>' : '');
   }
   html += `<span class="edit-hint">${t('editHint')}</span>`;
   box.innerHTML = html;
@@ -548,7 +635,7 @@ function renderXray() {
     const row = l * T + pos;
     const label = l === 0 ? t('embedRow') : t('afterBlock', { n: l });
     let chips = '';
-    for (let k = 0; k < 5; k++) {
+    for (let k = 0; k < Math.min(5, K); k++) {
       const id = m.topIdx[row * K + k], p = m.topP[row * K + k];
       chips += `<span class="chip${id === truth ? ' hit' : ''}" style="--p:${p.toFixed(3)}">${show(S.vocab[id])} <i>${Math.round(p * 100)}%</i></span>`;
     }
@@ -569,10 +656,10 @@ function bindProbeHover() {
       renderXray(); dirty.att = true;
     }
   });
-  box.addEventListener('mouseleave', () => { S.xrayPos = null; box.querySelectorAll('.pc.sel').forEach((n) => n.classList.remove('sel')); renderXray(); });
+  box.addEventListener('mouseleave', () => { S.xrayPos = null; box.querySelectorAll('.pc.sel').forEach((n) => n.classList.remove('sel')); renderXray(); dirty.att = true; });
   const cv = $('#attArcs');
   cv.addEventListener('mousemove', attHover);
-  cv.addEventListener('mouseleave', () => { S.hoverPos = null; });
+  cv.addEventListener('mouseleave', () => { S.hoverPos = null; dirty.att = true; });
 }
 
 // ------------------------------------------------------------------ neurons
@@ -622,18 +709,16 @@ function aboutHTML() {
   $('#aboutBody').innerHTML = lang === 'zh' ? `
   <h2>GlassBox GPT 是什么？</h2>
   <p>这是一个<b>真正的 GPT</b>（和 ChatGPT 同一种架构：词嵌入 + 位置嵌入、多头因果自注意力、GELU 前馈网络、LayerNorm、残差连接），
-  但它小到可以在你的浏览器里、用你的 CPU <b>从随机权重开始实时训练</b>。</p>
-  <p>没有 PyTorch，没有 TensorFlow，没有任何库，没有服务器。前向传播、反向传播、AdamW 优化器全部是几百行手写 JavaScript，并通过了有限差分梯度检验。
-  训练在 Web Worker 里进行，并按批次切分到多个线程做数据并行。</p>
+  可以在浏览器里用本机 CPU 或 GPU <b>从随机权重开始实时训练</b>。</p>
+  <p>训练在 Web Worker 里进行。CPU 支持多线程和 WASM SIMD，WebGPU 在显卡上执行前向传播、反向传播和 AdamW 更新。</p>
   <p>它最特别的地方是：<b>一切都是透明的</b>。你可以看到每一个注意力头在看哪里、每个字符的嵌入向量如何在空间中聚类、某个预测如何在每一层中逐渐成形（logit lens），以及哪些神经元变成了“空格探测器”或“行首探测器”。</p>
   <p>试试“两位数加法”数据集：模型只见过例子，从没被告诉过规则，而 10% 的题目从未出现在训练集中。观察它在这些没见过的题上的准确率从 0% 跳升——这就是“泛化”发生的瞬间。</p>
   <p>可以下载训练好的“大脑”(.gbx)，之后再加载继续训练或对话。</p>`
   : `
   <h2>What is this?</h2>
   <p>A <b>real GPT</b> — the same architecture family as ChatGPT (token + position embeddings, multi-head causal self-attention, GELU MLPs, LayerNorm, residual stream, tied output head) —
-  small enough to be <b>trained from random weights, live, in your browser, on your CPU</b>.</p>
-  <p>No PyTorch, no TensorFlow, no libraries, no server. Forward pass, backward pass and AdamW are a few hundred lines of hand-written JavaScript, verified against finite-difference gradient checks.
-  Training runs in a Web Worker and is data-parallel across threads.</p>
+  small enough to be <b>trained from random weights, live, in your browser, on your CPU or GPU</b>.</p>
+  <p>Training runs in a Web Worker. CPU training supports multiple threads and WASM SIMD. WebGPU runs the forward pass, backward pass and AdamW update on your graphics adapter.</p>
   <p>The point is that <b>nothing is hidden</b>: watch where every attention head looks, how character embeddings self-organise, how a single prediction forms layer by layer (logit lens), and which neurons turn into "space detectors" or "start-of-line detectors".</p>
   <p>Try the <b>Addition</b> dataset: the model only sees examples, never the rule, and 10% of all problems are held out. Watch accuracy on those never-seen sums climb from 0% — generalisation, happening in front of you.</p>
   <p>You can download the trained "brain" (.gbx) and load it later to keep training or chatting.</p>`;
@@ -643,8 +728,9 @@ function aboutHTML() {
 function frame(now) {
   if (dirty.loss || dirty.all) { drawLoss(); dirty.loss = false; }
   if (dirty.acc || dirty.all) { drawAcc(); dirty.acc = false; }
-  drawEmb();
-  drawAtt(now);
+  if (S.embVisible && (dirty.emb || dirty.all)) { dirty.emb = false; drawEmb(); }
+  const scanning = S.running && !S.reducedMotion && S.hoverPos == null && S.xrayPos == null && (now - S.lastScan > 420);
+  if (S.attVisible && (dirty.att || dirty.all || scanning)) { dirty.att = false; drawAtt(now); }
   dirty.all = false;
   requestAnimationFrame(frame);
 }

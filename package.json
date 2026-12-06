@@ -1,11 +1,26 @@
 {
   "name": "glassbox-gpt",
   "version": "1.0.0",
-  "description": "Watch a GPT learn, from scratch, in your browser. Zero dependencies. Every neuron visible.",
+  "description": "Watch a real GPT learn from scratch in your browser. Zero dependencies. Hand-written backpropagation, live attention arcs, embedding galaxy, logit lens, and neuron atlas.",
   "type": "module",
+  "keywords": [
+    "gpt",
+    "transformer",
+    "llm",
+    "machine-learning",
+    "deep-learning",
+    "visualization",
+    "mechanistic-interpretability",
+    "logit-lens",
+    "grokking",
+    "javascript",
+    "zero-dependencies"
+  ],
   "scripts": {
     "test": "node test/test.js",
-    "serve": "node serve.js"
+    "serve": "node serve.js",
+    "train:demo": "node tools/train_checkpoint.js",
+    "record:demo": "node tools/record_demo.js"
   },
   "license": "MIT"
 }

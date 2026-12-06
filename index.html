@@ -21,6 +21,7 @@
   <div class="controls">
     <label><span data-i18n="data">Data</span><select id="dataset"></select></label>
     <label><span data-i18n="model">Model</span><select id="preset"></select></label>
+    <label><span data-i18n="engine">Engine</span><select id="engine"></select></label>
     <label><span data-i18n="threads">Threads</span><select id="threads"></select></label>
     <label class="lr"><span>LR <em id="lrv"></em></span><input id="lr" type="range" min="-4" max="-1.8" step="0.05"></label>
     <button id="train" class="primary"><i class="play"></i><span data-i18n="train">Train</span></button>
@@ -32,6 +33,8 @@
 <div id="menu" class="menu hidden">
   <button id="export" data-i18n="export">Download brain (.gbx)</button>
   <label class="filebtn"><span data-i18n="import">Load brain…</span><input id="import" type="file" accept=".gbx"></label>
+  <button id="load-shakespeare" data-i18n="demoShakespeare">Load pre-trained Shakespeare</button>
+  <button id="load-addition" data-i18n="demoAddition">Load pre-trained Addition</button>
   <button id="about" data-i18n="aboutBtn">What is this?</button>
 </div>
 
@@ -40,7 +43,7 @@
   <div class="stat"><small data-i18n="loss">loss</small><b id="s-loss">–</b></div>
   <div class="stat"><small data-i18n="val">held-out loss</small><b id="s-val">–</b></div>
   <div class="stat"><small data-i18n="ppl">perplexity</small><b id="s-ppl">–</b></div>
-  <div class="stat"><small data-i18n="speed">tokens / s</small><b id="s-tps">–</b></div>
+  <div class="stat"><small><span data-i18n="speed">tokens / s</span> · <span id="s-backend" aria-live="polite">–</span></small><b id="s-tps">–</b></div>
   <div class="stat"><small data-i18n="seen">tokens seen</small><b id="s-tok">0</b></div>
   <div class="stat"><small data-i18n="params">parameters</small><b id="s-params">–</b></div>
   <div class="stat wide"><small data-i18n="dsinfo">dataset</small><b id="s-ds">–</b></div>
@@ -78,7 +81,7 @@
   <article class="card c-xray">
     <h2><span class="dot" style="--c:#9b8cff"></span><span data-i18n="xrayTitle">X-ray: how a prediction forms</span></h2>
     <p class="hint" data-i18n="xrayHint">Edit the text. Each character is coloured by how surprised the model was to see it (red = surprised). Hover one to see what it expected and how that guess evolved layer by layer (logit lens).</p>
-    <div id="probe" class="probe" contenteditable="true" spellcheck="false"></div>
+    <div id="probe" class="probe" tabindex="0" role="textbox" aria-label="X-ray probe text" aria-multiline="true"></div>
     <div class="xray-detail">
       <div class="pred"><h3 data-i18n="nextChar">Next-character guess</h3><div id="predBars"></div></div>
       <div class="lens"><h3 data-i18n="lensTitle">Logit lens — the guess at each depth</h3><div id="lensView"></div></div>
@@ -101,7 +104,7 @@
   <article class="card c-talk">
     <h2><span class="dot" style="--c:#75e6ff"></span><span data-i18n="talkTitle">Talk to it</span></h2>
     <div class="talk-row">
-      <input id="prompt" type="text" spellcheck="false">
+      <input id="prompt" type="text" spellcheck="false" aria-label="Text completion prompt">
       <label class="temp"><span data-i18n="temp">temp</span> <em id="tempv">0.8</em><input id="temp" type="range" min="0" max="1.6" step="0.05" value="0.8"></label>
       <button id="go" data-i18n="continue">Continue</button>
     </div>
@@ -117,7 +120,7 @@
 </main>
 
 <footer>
-  <span data-i18n="footer">Pure JavaScript · hand-written backprop (gradient-checked) · zero dependencies · runs offline on your CPU</span>
+  <span data-i18n="footer">Hand-written backprop (gradient-checked) · zero dependencies · local CPU and GPU training</span>
 </footer>
 
 <dialog id="aboutDlg">
@@ -131,7 +134,7 @@
   <form method="dialog" class="row"><button value="cancel" data-i18n="cancel">Cancel</button><button value="ok" class="primary" id="customOk" data-i18n="useText">Use this text</button></form>
 </dialog>
 
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status"></div>
 <script type="module" src="src/app.js"></script>
 </body>
 </html>
