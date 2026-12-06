@@ -15,6 +15,10 @@ const I18N = {
     tagline: '一个真正的 Transformer，在你的浏览器里从零开始训练。没有任何黑箱。',
     data: '数据', model: '模型', threads: '线程', train: '训练', pause: '暂停', resetTitle: '重新初始化权重',
     export: '下载大脑 (.gbx)', import: '加载大脑…', demoShakespeare: '加载预训练：莎士比亚', demoAddition: '加载预训练：两位数加法', aboutBtn: '这是什么？',
+    demoTang: '加载预训练：全唐诗', benchBtn: '⚡ 算力跑分对比', benchTitle: '算力跑分对比', close: '关闭',
+    benchDetails: 'Tiny · 每批 16 条序列，每条 64 个词元，词表大小为 65。每个引擎先预热 2 步，再计时训练 6 步。',
+    benchWait: '等待当前操作完成…', benchActive: '正在测试 {engine}…', benchDone: '测试完成。倍速以纯 JS 为基准。',
+    benchRate: '词元/秒', benchMs: '毫秒/步',
     promptAria: '文本续写提示词', probeAria: 'X 光探针文本（按回车或点击编辑）', loadingDemo: '正在加载预训练大脑…', loadFail: '加载失败：{e}',
     step: '步数', loss: '损失', val: '未见文本损失', ppl: '困惑度', speed: '词元 / 秒', seen: '已学词元', params: '参数量', dsinfo: '数据集',
     lossTitle: '学习曲线', lossHint: '训练批次上的交叉熵（青色）以及它从未见过的文本上的交叉熵（粉色）。虚线 = 瞎猜的水平。',
@@ -46,6 +50,8 @@ const EN = {
   scanning: 'auto-scanning · hover to pin', query: 'query', training: 'training', paused: 'paused', pause: 'Pause', train: 'Train',
   vowels: 'vowels', consonants: 'consonants', capitals: 'capitals', digits: 'digits', punct: 'punctuation', space: 'whitespace', other: 'other', cjk: 'hanzi',
   demoShakespeare: 'Load pre-trained Shakespeare', demoAddition: 'Load pre-trained Addition',
+  benchWait: 'Waiting for the current operation…', benchActive: 'Measuring {engine}…',
+  benchDone: 'Finished. Speedups are relative to Pure JS.', benchRate: 'tokens/s', benchMs: 'ms/step',
   promptAria: 'Text completion prompt', probeAria: 'X-ray probe text (press Enter or click to edit)', loadingDemo: 'Loading pre-trained brain…', loadFail: 'Failed to load: {e}',
 };
 let lang = localStorage.getItem('gbx-lang') || (navigator.language || '').toLowerCase().startsWith('zh') ? (localStorage.getItem('gbx-lang') || 'zh') : 'en';
@@ -75,6 +81,7 @@ function applyLang() {
   aboutHTML();
   dirty.all = true;
   renderLegend();
+  renderBenchmark();
   if (S.snap) { renderProbe(); renderXray(); renderNeurons(true); buildAttGrid(); }
 }
 
@@ -90,6 +97,36 @@ const S = {
 };
 const dirty = { loss: true, acc: true, att: true, emb: true, all: true };
 const HEAD_COLORS = ['#75e6ff', '#ff7ad9', '#b6ff6e', '#ffd36e', '#9b8cff', '#6effc8', '#ff9f6e', '#7aa2ff'];
+let benchState = null, loadRequest = 0;
+
+function renderBenchmark() {
+  if (!benchState) return;
+  const { results, errors, active, done } = benchState;
+  const list = $('#benchResults');
+  list.replaceChildren();
+  const max = Math.max(...results.map(row => row.tps));
+  for (const { id, label, tps, speedup, msPerStep } of results) {
+    const row = el('div', 'bench-row'), head = el('div', 'bench-head');
+    row.dataset.id = id;
+    const name = el('span'), value = el('b'), detail = el('small');
+    name.textContent = id === 'cpu-js' ? t('pureJS') : label;
+    value.textContent = Math.round(tps).toLocaleString(lang) + ' ' + t('benchRate');
+    detail.textContent = speedup.toFixed(2) + '× · ' + msPerStep.toFixed(2) + ' ' + t('benchMs');
+    head.append(name, value);
+    const track = el('div', 'bench-track'), fill = el('div', 'bench-fill');
+    fill.style.width = (100 * tps / max) + '%';
+    track.append(fill);
+    row.append(head, track, detail);
+    list.append(row);
+  }
+  for (const error of errors) {
+    const message = el('p', 'hint');
+    message.textContent = [error.label, error.message].filter(Boolean).join(' · ');
+    list.append(message);
+  }
+  const engine = { 'cpu-js': t('pureJS'), 'wasm-simd': 'WASM SIMD', webgpu: 'WebGPU' }[active];
+  $('#benchStatus').textContent = done ? t('benchDone') : engine ? t('benchActive', { engine }) : t('benchWait');
+}
 
 function toast(msg) {
   const n = $('#toast'); n.textContent = msg; n.classList.add('show');
@@ -145,7 +182,8 @@ function clearCharts() {
   dirty.all = true;
 }
 
-async function initRun(keepRunning = true) {
+async function initRun(keepRunning = true, checkpoint = null) {
+  ++loadRequest;
   const reqId = ++S.runId;
   const dsDef = DATASETS[S.dsKey];
   let dataset;
@@ -158,7 +196,8 @@ async function initRun(keepRunning = true) {
   if (!$('#prompt').value || $('#prompt').dataset.auto === '1') { $('#prompt').value = defaultPrompt(S.dsKey); $('#prompt').dataset.auto = '1'; }
   const chars = dataset.text.length;
   S.dsInfo = { chars };
-  S.worker.postMessage({ type: 'init', runId: reqId, dataset, cfg: preset.cfg, hp, engine: S.engine, threads: +$('#threads').value, seed: (Math.random() * 1e9) | 0 });
+  S.worker.postMessage({ type: 'init', runId: reqId, dataset, cfg: preset.cfg, checkpoint, hp, engine: S.engine,
+    threads: +$('#threads').value, seed: (Math.random() * 1e9) | 0 }, checkpoint ? [checkpoint.params.buffer] : []);
   S.worker.postMessage({ type: 'neurons', on: S.neuronsOn });
   S.running = !!keepRunning;
   if (keepRunning) S.worker.postMessage({ type: 'start' });
@@ -199,8 +238,18 @@ function bindControls() {
   $('#lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; localStorage.setItem('gbx-lang', lang); applyLang(); };
   $('#export').onclick = () => { $('#menu').classList.add('hidden'); S.worker.postMessage({ type: 'export' }); };
   $('#import').onchange = (e) => { $('#menu').classList.add('hidden'); const f = e.target.files[0]; if (f) importBrain(f); e.target.value = ''; };
-  $('#load-shakespeare')?.addEventListener('click', () => { $('#menu').classList.add('hidden'); loadPretrained('pretrained/shakespeare-tiny.gbx'); });
-  $('#load-addition')?.addEventListener('click', () => { $('#menu').classList.add('hidden'); loadPretrained('pretrained/addition-tiny.gbx'); });
+  for (const name of ['shakespeare', 'tang', 'addition']) {
+    $('#load-' + name).onclick = () => { $('#menu').classList.add('hidden'); loadPretrained('pretrained/' + name + '-tiny.gbx'); };
+  }
+  $('#benchBtn').onclick = () => {
+    $('#menu').classList.add('hidden');
+    $('#benchDlg').showModal();
+    if (!benchState || benchState.done) {
+      benchState = { results: [], errors: [], done: false };
+      renderBenchmark();
+      S.worker.postMessage({ type: 'benchmark' });
+    }
+  };
   $('#about').onclick = () => { $('#menu').classList.add('hidden'); $('#aboutDlg').showModal(); };
   $('#temp').oninput = (e) => { $('#tempv').textContent = (+e.target.value).toFixed(2); };
   $('#prompt').oninput = () => { $('#prompt').dataset.auto = '0'; };
@@ -252,38 +301,36 @@ function exportBrain(m) {
 async function importBrainBuffer(buf) {
   let h;
   try { h = decodeBrain(buf); } catch (e) { toast(t('loadFail', { e: e.message })); return; }
-  const params = Float32Array.from(h.params);
-  let switched = false;
   if (h.dataset && h.dataset !== S.dsKey && DATASETS[h.dataset] && h.dataset !== 'custom') {
-    S.dsKey = h.dataset; switched = true;
+    S.dsKey = h.dataset; $('#prompt').dataset.auto = '1';
   }
   const matchPreset = Object.entries(PRESETS).find(([, p]) => p.cfg.L === h.cfg.L && p.cfg.C === h.cfg.C && p.cfg.NH === h.cfg.NH && p.cfg.T === h.cfg.T);
-  if (matchPreset && matchPreset[0] !== S.preset) { S.preset = matchPreset[0]; setLR(matchPreset[1].hp.lr); switched = true; }
-  if (switched) {
-    fillSelects();
-    const ok = await initRun(false);
-    if (!ok) return;
-  } else {
-    clearCharts();
-  }
-  S.running = false; updateTrainBtn();
-  S.worker.postMessage({ type: 'import', runId: S.runId, cfg: h.cfg, vocab: h.vocab, step: h.step, params }, [params.buffer]);
+  if (matchPreset && matchPreset[0] !== S.preset) { S.preset = matchPreset[0]; setLR(matchPreset[1].hp.lr); }
+  fillSelects();
+  await initRun(false, h);
 }
 async function importBrain(file) {
-  try { await importBrainBuffer(await file.arrayBuffer()); } catch (e) { toast(t('loadFail', { e: e.message })); }
+  const request = ++loadRequest;
+  try {
+    const buf = await file.arrayBuffer();
+    if (request === loadRequest) await importBrainBuffer(buf);
+  } catch (e) { if (request === loadRequest) toast(t('loadFail', { e: e.message })); }
 }
 async function loadPretrained(url) {
+  const request = ++loadRequest;
   toast(t('loadingDemo'));
   try {
     const r = await fetch(url);
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    await importBrainBuffer(await r.arrayBuffer());
-  } catch (e) { toast(t('loadFail', { e: e.message })); }
+    const buf = await r.arrayBuffer();
+    if (request === loadRequest) await importBrainBuffer(buf);
+  } catch (e) { if (request === loadRequest) toast(t('loadFail', { e: e.message })); }
 }
 
 // ------------------------------------------------------------------ worker messages
 function onMessage(e) {
   const m = e.data;
+  if (m.type === 'benchmarkResult') { benchState = m; renderBenchmark(); return; }
   if (m.runId != null && m.runId !== S.runId && m.type !== 'export' && m.type !== 'threads') return;
   switch (m.type) {
     case 'capabilities': S.capabilities = m; renderEngines(); break;

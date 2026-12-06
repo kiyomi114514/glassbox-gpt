@@ -225,10 +225,32 @@ const heroPng = await send('Page.captureScreenshot', { format: 'png' });
 writeFileSync(outHero, Buffer.from(heroPng.data, 'base64'));
 console.log('Updated hero screenshot ->', outHero);
 
-console.log('3) Load pre-trained Shakespeare (4,500 steps) & inspect Attention + X-Ray Logit Lens...');
+console.log('2.5) Live 3-backend Speed Benchmark modal...');
 await ev(`window.__setCap(
-  'Pre-trained Shakespeare (4,500 steps) — Live Attention Arcs & Head Isolation',
-  '一键加载 4,500 步莎士比亚大脑 · 观察清晰的注意力弧线与各个注意力头的分工'
+  'Built-in Speed Benchmark — Pure JS vs Hand-written WASM SIMD vs WebGPU (live on AMD RX 5600 XT)',
+  '内置三档算力现场跑分 · 同机实测 Pure JS / 手写 WASM SIMD / WebGPU 真实吞吐对比'
+);`);
+await ev(`document.querySelector('#benchBtn')?.click()`);
+// Wait for benchmark rows to finish populating (all 3 backends)
+for (let i = 0; i < 40; i++) {
+  const done = await ev(`(() => {
+    const dlg = document.querySelector('#benchDlg');
+    const rows = dlg ? dlg.querySelectorAll('.bench-row').length : 0;
+    const busy = dlg && dlg.dataset.running === '1';
+    return rows >= 2 && !busy;
+  })()`);
+  await grab(2);
+  if (done) break;
+  await sleep(250);
+}
+await grab(24);
+await ev(`document.querySelector('#benchDlg')?.close()`);
+await sleep(250);
+
+console.log('3) Load pre-trained Shakespeare (10,000 steps) & inspect Attention + X-Ray Logit Lens...');
+await ev(`window.__setCap(
+  'Pre-trained Shakespeare (10,000 steps) — Live Attention Arcs & Head Isolation',
+  '一键加载 10,000 步莎士比亚大脑 · 观察清晰的注意力弧线与各个注意力头的分工'
 );`);
 await ev(`document.querySelector('#load-shakespeare')?.click()`);
 await sleep(1600);
@@ -288,18 +310,28 @@ const accTop = await ev(`(() => {
 await ev(`window.__scroll(${accTop})`);
 await recordSegment(4200, 200, 2);
 
-console.log('6) Bilingual Chinese UI + Classical Tang Poetry...');
+console.log('6) Bilingual Chinese UI + Pre-trained Tang Poetry live generation...');
 await ev(`window.__scroll(0); window.__setCap(
-  'Bilingual UI (EN / 中文) · Train live on 11,600+ Classical Tang Poems or paste your own text',
-  '内置中英双语界面 · 支持 1.16 万首全唐诗与粘贴任意文本现场训练'
+  'Bilingual UI (EN / 中文) · Pre-trained Classical Tang Poetry (4,000 steps) composing live',
+  '中英双语界面 · 一键加载 4,000 步全唐诗大脑，现场续写五/七言绝句'
 );`);
 await ev(`(() => {
   if (document.documentElement.lang !== 'zh-CN') document.querySelector('#lang')?.click();
-  const ds = document.querySelector('#dataset');
-  if (ds) { ds.value = 'tang'; ds.dispatchEvent(new Event('change')); }
+  document.querySelector('#load-tang')?.click();
 })()`);
-await sleep(1600);
-await recordSegment(6500, 180, 2);
+await sleep(1800);
+await ev(`(() => {
+  const inp = document.querySelector('#prompt');
+  if (inp) { inp.value = '明月'; inp.dataset.auto = '0'; }
+  document.querySelector('#go')?.click();
+})()`);
+await sleep(1400);
+const talkTop = await ev(`(() => {
+  const c = document.querySelector('.c-talk');
+  return c ? Math.max(0, c.getBoundingClientRect().top + window.scrollY - 220) : 700;
+})()`);
+await ev(`window.__scroll(${talkTop})`);
+await grab(34);
 
 console.log('7) Outro card...');
 await ev(`window.__setCap(''); window.__setCard(true, \`

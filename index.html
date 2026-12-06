@@ -34,7 +34,9 @@
   <button id="export" data-i18n="export">Download brain (.gbx)</button>
   <label class="filebtn"><span data-i18n="import">Load brain…</span><input id="import" type="file" accept=".gbx"></label>
   <button id="load-shakespeare" data-i18n="demoShakespeare">Load pre-trained Shakespeare</button>
+  <button id="load-tang" data-i18n="demoTang">Load pre-trained Tang poems</button>
   <button id="load-addition" data-i18n="demoAddition">Load pre-trained Addition</button>
+  <button id="benchBtn" data-i18n="benchBtn">⚡ Speed benchmark</button>
   <button id="about" data-i18n="aboutBtn">What is this?</button>
 </div>
 
@@ -126,6 +128,14 @@
 <dialog id="aboutDlg">
   <div class="about" id="aboutBody"></div>
   <form method="dialog"><button>OK</button></form>
+</dialog>
+
+<dialog id="benchDlg" aria-labelledby="benchTitle">
+  <h2 id="benchTitle" data-i18n="benchTitle">Compute benchmark</h2>
+  <p class="hint" data-i18n="benchDetails">Tiny · 16 sequences × 64 tokens · vocabulary 65. Each engine trains for 2 warmup steps and 6 timed steps.</p>
+  <div id="benchResults" class="bench-list"></div>
+  <p id="benchStatus" role="status"></p>
+  <form method="dialog"><button data-i18n="close">Close</button></form>
 </dialog>
 
 <dialog id="customDlg">

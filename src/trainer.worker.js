@@ -164,6 +164,7 @@ async function init(msg) {
     threads, step: model.step, imported: !!msg.checkpoint });
   snapshot();
   pushSample(true);
+  if (msg.checkpoint && evalSet) runEval();
   if (msg.running) { running = true; schedule(); }
 }
 
@@ -438,7 +439,59 @@ function completeText(prompt, n, temperature, seed) {
   return tok.decode(out);
 }
 
+async function benchmark() {
+  const cfg = { ...PRESETS.tiny.cfg, V: 65 }, B = 16, warmup = 2, timed = 6;
+  const random = mulberry32(7);
+  const ids = Int32Array.from({ length: B * cfg.T + 1 }, () => Math.floor(random() * cfg.V));
+  const x = ids.subarray(0, -1), y = ids.subarray(1);
+  const results = [], errors = [];
+  const report = (active, done = false) => post({ type: 'benchmarkResult', active, done, results, errors });
+  const started = performance.now();
+  // drain() holds the training loop between committed steps. Keep the user's
+  // model, optimizer, GPU, helpers, random stream and run/pause intent intact.
+  try {
+    const backends = [['cpu-js', 'Pure JS']];
+    if (wasmSimd) backends.push(['wasm-simd', 'WASM SIMD']);
+    if ((await capabilities).available) backends.push(['webgpu', 'WebGPU']);
+    for (const [id, label] of backends) {
+      report(id);
+      let device = null;
+      try {
+        const cpu = new GPT(cfg, 1, id === 'webgpu' ? 'cpu-js' : id);
+        if (id === 'webgpu') {
+          device = await WebGPUGPT.create(cfg, B);
+          device.syncFromCPU(cpu);
+        }
+        const opts = { lr: PRESETS.tiny.hp.lr };
+        let start;
+        for (let i = 0; i < warmup + timed; i++) {
+          if (i === warmup) start = performance.now();
+          if (device) await device.trainStep(x, y, opts);
+          else {
+            cpu.zeroGrad();
+            cpu.forward(x, y, B, cfg.T);
+            cpu.backward();
+            cpu.update(opts);
+          }
+        }
+        const msPerStep = (performance.now() - start) / timed;
+        const tps = B * cfg.T * 1000 / msPerStep;
+        results.push({ id, label, tps, msPerStep, speedup: tps / (results[0]?.tps ?? tps) });
+      } catch (e) {
+        errors.push({ id, label, message: e.message });
+        if (id === 'cpu-js') break; // The comparison needs a reference measurement.
+      } finally { device?.destroy(); }
+    }
+  } catch (e) {
+    errors.push({ message: e.message });
+  } finally {
+    if (running && rate) rate.t += performance.now() - started;
+    report(null, true);
+  }
+}
+
 async function command(m) {
+  if (m.type === 'benchmark') { await benchmark(); return; }
   if (m.type === 'deviceLost') {
     if (gpu === m.owner) fallback(new Error(m.reason || 'WebGPU device lost'));
     return;
