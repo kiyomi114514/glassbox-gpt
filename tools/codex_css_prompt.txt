@@ -1,0 +1,30 @@
+You are working in the folder glassbox-gpt (a zero-dependency web app: "GlassBox GPT" — a real GPT trained from scratch in the browser with every internal visualized live).
+
+TASK: Create the file `style.css` (and ONLY that file — do not modify any other file) for `index.html`. Read index.html carefully and style every id/class it uses. The JS (src/app.js, being written by someone else concurrently) will also create these dynamic elements, so style them too:
+- `.att-grid` contains `<canvas class="att-thumb">` items (small square heatmaps, ~64px), selected one has class `sel`; there is also a `<button class="att-all">` for "all heads".
+- `#predBars` contains rows: `<div class="bar"><span class="ch">a</span><div class="track"><div class="fill" style="width:40%"></div></div><span class="pct">40%</span></div>`; the correct char row gets class `bar hit`.
+- `#lensView` contains rows `<div class="lens-row"><span class="depth">Block 2</span><span class="chips"><span class="chip" style="--p:0.6">e <i>60%</i></span>…</span></div>`; chip with class `chip hit` = the true next char.
+- `#probe` contains `<span class="pc" style="--s:0.7">x</span>` per character (--s in [0,1] = surprise, 0 = expected → transparent/cool, 1 = very surprised → warm red background). Hovered/selected span has class `pc sel`. Newline chars are rendered as `<span class="pc nl">↵</span><br>`.
+- `#timeline` contains `<div class="tl-item"><div class="tl-step">step 500</div><pre>…</pre></div>` (newest at bottom; container scrolls).
+- `#accEx` contains `<div class="ex ok">12+34=<b>46</b></div>` or `<div class="ex bad">12+34=<b>45</b> <s>46</s></div>`.
+- `#neuronTabs` contains `<button class="tab">Layer 1</button>` (active: `tab on`). `#neurons` contains rows `<div class="nrow"><span class="nid">L1·N37</span><span class="ntext"><span style="--a:0.8">c</span>…</span></div>`, where --a in [0,1] is activation intensity (shade background with a magenta/cyan glow by --a).
+- `#embLegend` contains `<span><i style="background:#hex"></i>vowels</span>` items.
+- `#toast` gets class `show` to appear (bottom center pill).
+- `#train` button gets class `running` while training (show a pause icon instead of the play triangle: `<i class="play">` should become two bars via CSS when `.running`).
+- `.hidden` = display:none.
+
+DESIGN BRIEF: Stunning, premium, dark "scientific instrument" aesthetic — think a mix of Linear.app and a futuristic lab console. Deep navy/near-black background (#070a14-ish) with a subtle animated aurora / grid in `#bg` (fixed, behind everything, pure CSS, very subtle, low GPU cost). Cards are glassmorphism (translucent, backdrop-filter blur, 1px hairline borders with a faint gradient, 16px radius, soft shadow). Accent palette: cyan #75e6ff, magenta #ff7ad9, lime #b6ff6e, amber #ffd36e, violet #9b8cff. Typography: system UI stack for text ("Inter", "SF Pro", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif) and a monospace stack ("JetBrains Mono", "Cascadia Code", Consolas, monospace) for model text/probe/dream/numbers. `.dot` in h2 is a small glowing circle using the CSS var --c. `.hint` is small muted text. Stats bar: row of compact chips with big tabular-nums numbers. `.logo` contains 3 spans: make an animated little "neural" logo (three dots pulsing in cyan/magenta/lime).
+
+LAYOUT: `main` is a CSS grid, 12 columns, gap 16px, max-width ~1680px centered, padding. Placement on wide screens (>1200px):
+- row 1: .c-loss span 4, .c-dream span 4, .c-emb span 4 (height ~340px)
+- row 2: .c-att span 8, .c-time span 4 (att card ~430px tall; .att-wrap is a column: the arcs canvas fills width ~260px tall, then the thumbnail grid below)
+- row 3: .c-xray span 8, .c-acc span 4 (when visible) / .c-talk span 4
+- row 4: .c-talk span 4 if acc visible, .c-neuron span 8 or 12
+Just make the grid auto-flow dense so it packs well. Medium screens (700-1200px): spans of 6/12. Mobile (<700px): everything full width, header controls wrap.
+Canvases inside cards should be `width:100%` and have explicit heights (lossChart 230px, embChart 240px, accChart 140px, attArcs 250px); JS sets their pixel size from clientWidth/clientHeight * devicePixelRatio, so give them display:block.
+.dream and .talk-out: monospace, pre-wrap, scrollable, max-height ~250px, lime-ish text with slight glow. .probe: monospace 15px, line-height 1.9, editable box with focus ring, min-height 80px, word-break: break-all. .xray-detail: two columns (pred | lens), stacks on mobile.
+Header: sticky top, glass, brand left, controls right; selects/buttons/range inputs custom-styled (dark, rounded, hairline borders, accent focus). `.primary` button gradient cyan→violet with dark text.
+dialogs (#aboutDlg, #customDlg): centered glass panels with ::backdrop blur; textarea in #customDlg is large (min 50vh) monospace. `.menu` is a small dropdown panel positioned top-right under header (position fixed, right 16px, top ~70px).
+Respect prefers-reduced-motion (disable animations). Keep the file self-contained (no external fonts/imports). Aim for ~400-600 lines of polished CSS.
+
+When done, print a one-line summary.

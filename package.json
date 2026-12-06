@@ -1,0 +1,11 @@
+{
+  "name": "glassbox-gpt",
+  "version": "1.0.0",
+  "description": "Watch a GPT learn, from scratch, in your browser. Zero dependencies. Every neuron visible.",
+  "type": "module",
+  "scripts": {
+    "test": "node test/test.js",
+    "serve": "node serve.js"
+  },
+  "license": "MIT"
+}
