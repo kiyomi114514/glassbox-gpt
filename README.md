@@ -23,7 +23,7 @@ GlassBox GPT is a complete GPT-2–style transformer that **trains from scratch 
 | **Attention, live** | Interactive arc diagram showing which earlier characters each head reads from, plus a heatmap thumbnail for every head in every layer. |
 | **X-ray & Logit Lens** | Editable probe text colored by per-character surprise. Hover any character to see top predictions and how the guess evolves **layer by layer**. |
 | **Time-lapse** | Samples frozen at training milestones — scroll top to bottom to watch language emerge. |
-| **Grokking meter** | On **Two-digit Addition**, 10% of all `a+b` sums are strictly held out from training. Watch greedy exact-match accuracy on never-seen sums jump from 0% to **97%+**. |
+| **Grokking meter** | On **Two-digit Addition**, 10% of all `a+b` sums are strictly held out from training. Watch greedy exact-match accuracy on never-seen sums jump from 0% to **100%**. |
 | **Neuron atlas** | Most active MLP neurons per layer, highlighting the characters that fire each neuron (space, line-start, punctuation, and digit detectors emerge automatically). |
 | **Talk to it & Brains** | Prompt the model at any step, load included pre-trained brains (`pretrained/*.gbx`), or download/upload your own `.gbx` checkpoints. |
 
@@ -47,7 +47,7 @@ Switch compute engines **live mid-training** without losing weights or optimizer
 
 - **Shakespeare** (`data/shakespeare.txt`, 1.1 MB) — plus a **10,000-step** pre-trained brain (`pretrained/shakespeare-tiny.gbx`, val loss `1.599`) ready in the `⋯` menu.
 - **全唐诗 / Tang Poems** (`data/tang.txt`, 11,607 regulated 5/7-char poems, 2,399-char vocab) — plus a **4,000-step** pre-trained poetry brain (`pretrained/tang-tiny.gbx`) that composes regulated 5/7-character quatrains live.
-- **Two-digit Addition (Grokking)** (9,000 train / 1,000 held-out split) — plus a 3,500-step brain (`pretrained/addition-tiny.gbx`) achieving **97.4% exact match (974/1,000)** on unseen sums.
+- **Two-digit Addition (Grokking)** (9,000 train / 1,000 held-out split) — plus an 883,256-step WebGPU-trained brain (`pretrained/addition-tiny.gbx`) achieving **100.0% exact match (1,000/1,000)** on unseen sums.
 - **Built-in Speed Benchmark** — click **⚡ Speed benchmark** in the `⋯` menu to race Pure JS, WASM SIMD, and WebGPU side-by-side on your own machine.
 - **Your own text** — paste any code, lyrics, novel, or chat log to train live.
 - **Bilingual UI** — toggle **EN / 中文** anytime from the top bar.
@@ -99,7 +99,7 @@ npm run record:demo            # captures demo/glassbox-gpt-demo.mp4 & docs/demo
 
 - **全平台算力加速**：内置 **WebGPU**（一套 WGSL 着色器通吃 **AMD / NVIDIA / Apple M 系列 / Intel 显卡**，在 RX 5600 XT 上实测达 **90,619 tokens/s**）、**手写 WASM 128-bit SIMD**（单核再提速 2.29×）与 **多线程纯 JS**，支持训练中途**无缝切换算力而不丢权重**。
 - **严谨的数学验证**：全部前向、反向传播与 AdamW 均为手写实现，通过 Float64 有限差分梯度检验（最大相对误差 `8.88e-8`），WebGPU 与 CPU 参数对齐误差 `1.52e-7`。
-- **开箱即用**：内置莎士比亚（10,000 步预训练）、1.16 万首全唐诗（4,000 步预训练，可现场作五/七言绝句）、两位数加法（未见题目 **97.4%** 精确率）以及自定义文本训练，内置 **⚡ 算力跑分对比** 与 `.gbx` 权重存档。
+- **开箱即用**：内置莎士比亚（10,000 步预训练）、1.16 万首全唐诗（4,000 步预训练，可现场作五/七言绝句）、两位数加法（WebGPU 实训 883,256 步，1,000 道未见题目 **100.0% 全对**）以及自定义文本训练，内置 **⚡ 算力跑分对比** 与 `.gbx` 权重存档。
 
 运行：`node serve.js`，然后浏览器打开 `http://localhost:8080`。
 
